@@ -1,0 +1,2 @@
+{"framework":"vite","outputDirectory":"dist","buildCommand":"npm run build","rewrites":[{"source":"/((?!api/).*)","destination":"/index.html"}],"headers":[{"source":"/(.*)","headers":[{"key":"X-Content-Type-Options","value":"nosniff"},{"key":"Content-Security-Policy","value":"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'"}]}]}
+
