@@ -7,7 +7,8 @@
     "test": "node test.mjs",
     "build": "vite build",
     "dev": "vite",
-    "check": "tsc"
+    "check": "tsc",
+    "bundle": "esbuild handler.ts --platform=node --bundle --format=esm --outfile=api/review.mjs"
   },
   "keywords": [],
   "author": "",

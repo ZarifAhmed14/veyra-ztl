@@ -59,7 +59,7 @@ var today = "2026-12-26";
 var add = (date, n) => new Date(Date.parse(date) + n * 864e5).toISOString().slice(0, 10);
 var checks = ["Incident notification (hours)", "Independent assurance", "Privileged access MFA", "Recovery tested", "Safeguards & review rights"];
 function vendor(id, name, category, dollars, critical, access, owner, renew) {
-  return { id, name, category, fee: dollars * 100, critical, access, owner, renew, days: 60, status: "In review", rev: 1, hours: 24, contract: id === "MV" ? 72 : 24, expires: id === "MV" ? "2026-12-15" : "2027-12-31", proof: [true, true, true, true, true], tasks: [], note: "", next: "", pending: false, decision: "", why: "" };
+  return { id, name, category, fee: dollars * 100, critical, access, owner, renew, days: 60, active: true, issued: "2026-01-01", scope: true, attested: false, waiver: "", status: "In review", rev: 1, answers: ["Yes", "Yes", "Yes", "Yes", "Yes"], hours: 24, contract: id === "MV" ? 72 : 24, expires: id === "MV" ? "2026-12-15" : "2027-12-31", proof: [true, true, true, true, true], tasks: [], note: "", next: "", pending: false, decision: "", why: "" };
 }
 function seed() {
   return [
@@ -72,7 +72,7 @@ function seed() {
   ];
 }
 function gaps(v) {
-  return checks.map((_, i) => !v.proof[i] || !i && (!v.hours || v.hours > 24 || v.hours !== v.contract) || i === 1 && (!v.expires || v.expires < today));
+  return checks.map((_, i) => (i === 3 && v.waiver && !v.critical && !v.access ? false : !v.proof[i] || v.answers?.[i] !== "Yes") || !i && (!v.hours || v.hours > 24 || v.hours !== v.contract) || i === 1 && (!v.expires || v.expires < today || !v.issued || v.issued > today || !v.scope || v.attested));
 }
 function factors(v) {
   const [a, b, c, d, e] = gaps(v);
@@ -93,31 +93,47 @@ function reduce(input, a, role) {
   const { id, type, data, reason: note } = a;
   const safe = (x, n = 80) => typeof x === "string" && x.trim() && x.length <= n;
   requireOk(safe(id, 32) && /^[A-Z0-9-]+$/.test(id));
-  const admin = ["Approved", "Changes requested", "Verify replacements"].includes(type);
+  const admin = ["Approved", "Changes requested", "Verify replacements", "Verify controls", "Waive recovery", "Reopen"].includes(type);
   requireOk(role === (admin ? "Reviewer" : "Analyst"));
   let v = s.vs.find((x) => x.id === id);
   let before = v?.status || "New", detail = "";
   if (type === "Create vendor") {
     requireOk(!v, "Duplicate registration ID");
     requireOk(s.vs.length < 36 && [data.name, data.owner, data.category].every((x) => safe(x)) && Number.isInteger(data.fee) && data.fee > 0 && data.fee <= 1e11);
-    v = { ...vendor(id, data.name, data.category, data.fee / 100, !!data.critical, !!data.access, data.owner, "2027-12-31"), fee: data.fee, status: "Draft", proof: checks.map(() => false) };
+    v = { ...vendor(id, data.name, data.category, data.fee / 100, !!data.critical, !!data.access, data.owner, "2027-12-31"), fee: data.fee, active: false, answers: checks.map(() => "Unknown"), status: "Draft", proof: checks.map(() => false) };
     s.vs.push(v);
   } else {
     requireOk(v);
     const editable = ["Draft", "Changes requested"].includes(v.status);
     if (admin) {
-      requireOk(v.status === "In review");
-      if (type === "Verify replacements") {
+      requireOk(type === "Reopen" ? v.status === "Approved" : v.status === "In review");
+      if (type === "Reopen") {
+        requireOk(safe(note, 240));
+        v.status = "In review";
+        v.note = note;
+        v.next = "";
+      } else if (type === "Waive recovery") {
+        requireOk(!v.critical && !v.access && safe(note, 240));
+        v.waiver = note;
+        v.tasks = v.tasks.filter((i) => i !== 3);
+      } else if (type === "Verify controls") {
+        v.tasks = v.tasks.filter((i) => gaps(v)[i]);
+      } else if (type === "Verify replacements") {
         requireOk(v.pending);
         v.pending = false;
         v.contract = 24;
+        v.scope = true;
+        v.attested = false;
+        v.issued = "2026-12-20";
         v.expires = "2027-12-31";
         v.proof[1] = true;
+        v.answers[1] = "Yes";
         v.tasks = v.tasks.filter((i) => gaps(v)[i]);
       } else {
         requireOk(safe(note, 240), "Give a reason");
         if (type === "Approved") {
           requireOk(!v.tasks.length && !v.pending && !gaps(v).some(Boolean), "Resolve open evidence gaps before approval");
+          v.active = true;
           v.next = add(today, v.critical || v.access ? 90 : 365);
         } else {
           v.tasks = checks.map((_, i) => i).filter((i) => gaps(v)[i]);
@@ -127,7 +143,10 @@ function reduce(input, a, role) {
       }
     } else if (type === "Save draft" || type === "Submit packet") {
       requireOk(editable && Array.isArray(data.proof) && data.proof.length === 5 && data.proof.every((x) => typeof x === "boolean") && Number.isInteger(data.hours) && data.hours > 0 && data.hours <= 999);
-      v.proof = data.proof;
+      requireOk(typeof data.pending === "boolean");
+      requireOk(data.answers?.length === 5 && data.answers.every((x) => ["Yes", "No", "Unknown"].includes(x)));
+      v.answers = data.answers;
+      v.proof = data.proof.map((x, i) => x && v.answers[i] === "Yes");
       v.hours = data.hours;
       v.pending = !!data.pending;
       if (type === "Submit packet") v.status = "In review";
@@ -136,14 +155,14 @@ function reduce(input, a, role) {
       v.decision = data;
       detail = data;
     } else if (type === "Analyze clauses") {
-      requireOk(safe(data, 6e3));
-      detail = "TF-IDF v1 \xB7 " + analyze(data, v.hours, v.rev, id).map((r) => r.clauseId + " " + r.disposition).join(", ");
+      requireOk(safe(data.text, 6e3) && Number.isInteger(data.hours) && data.hours >= 1 && data.hours <= 999);
+      detail = "TF-IDF v1 \xB7 " + analyze(data.text, data.hours, v.rev, id).map((r) => r.clauseId + " " + r.disposition).join(", ");
     } else requireOk(type === "Check evidence");
   }
   v.rev++;
   s.rev++;
   s.op = a.op;
-  s.events.unshift({ type, id, role, time: (/* @__PURE__ */ new Date()).toISOString(), rev: s.rev, op: a.op, before, after: v.status, score: score(v), detail, version: v.rev, source: [v.contract, v.expires], reason: admin ? "Human review" : "User action" });
+  s.events.unshift({ type, id, role, time: (/* @__PURE__ */ new Date()).toISOString(), rev: s.rev, op: a.op, before, after: v.status, score: score(v), detail, version: v.rev, source: [v.contract, v.expires], tasks: [...v.tasks], factors: factors(v), reason: admin ? "Human review" : "User action" });
   s.events = s.events.slice(0, 60);
   return s;
 }
@@ -160,7 +179,8 @@ function handler(req, res) {
     if (req.method !== "POST" || req.headers.origin !== "https://" + req.headers.host || !req.headers["content-type"]?.startsWith("application/json") || JSON.stringify(req.body).length > 15e4) throw Error();
     const { packet, action, role, reset } = req.body;
     if (!["Reviewer", "Analyst"].includes(role)) throw Error();
-    const cookie = req.headers.cookie?.match(/(?:^|; )vy=([^;]+)/)?.[1] || "";
+    const name = req.body.replay === true ? "vypractice" : "vy";
+    const cookie = req.headers.cookie?.split("; ").find((s) => s.startsWith(name + "="))?.slice(name.length + 1) || "";
     let [id, actor, sig] = cookie.split(".");
     let state;
     if (reset === true || !packet) {
@@ -175,7 +195,7 @@ function handler(req, res) {
         state = reduce(state, action, role);
       }
     }
-    res.setHeader("Set-Cookie", "vy=" + id + "." + role + "." + sign([id, role]) + "; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=86400");
+    res.setHeader("Set-Cookie", name + "=" + id + "." + role + "." + sign([id, role]) + "; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=86400");
     res.json({ state, sig: sign([id, state]) });
   } catch {
     res.status(403).json({ error: "Request rejected. Check role and revision." });

@@ -6,12 +6,12 @@ import '@fontsource/newsreader/500-italic.css'
 import '@fontsource/public-sans/400.css'
 import '@fontsource/public-sans/600.css'
 import './style.css'
-import {session,role,mode} from './client'
-import {initial,seed,score,factors,band,notice,date,checks,owners,fix,reason,gaps,contract,reduce,add} from './domain'
+import {session,role,mode,replay} from './client'
+import {initial,seed,sla,score,factors,band,notice,date,checks,owners,fix,reason,gaps,contract,reduce,add} from './domain'
 import {analyze,corpus,evaluate} from './model'
 import prompt from './prompt.txt?raw'
 import evidence from './evidence.json'
-const url=(p:string)=>import.meta.env.BASE_URL+p.slice(1)
+const url=(p:string)=>import.meta.env.BASE_URL+p.slice(1)+(replay?(p.includes('?')?'&':'?')+'replay=1':'')
 const path='/'+location.pathname.slice(import.meta.env.BASE_URL.length).replace(/\/$/,'')
 const query=new URLSearchParams(location.search)
 const money=(x:number)=>'$'+(x/100).toLocaleString('en-US')
@@ -19,6 +19,7 @@ const claims=prompt.split(/\r?\n/).filter(x=>/^F\d\./.test(x)).map(x=>x.split(' 
 const pages=['features','demo-user','demo-admin','app','admin','audit','data','security','architecture','documentation','presentation','pitchdeck','launch','project','prompt']
 const routes=claims.map(c=>c[1].slice(7))
 const icons=[Plus,ClipboardCheck,ScanText,Activity,CalendarDays,ChartColumn,Layers,ShieldCheck]
+const reasonDefault=reason
 const repo='https://github.com/ZarifAhmed14/veyra-ztl'
 function Link({to,children,cls=''}:any){return <a className={cls} href={url(to)}>{children}</a>}
 function Home(){return <>
@@ -33,10 +34,10 @@ function Home(){return <>
 <div className="between bottom"><small>Original packet · Synthetic</small><span>01 / 06</span></div></div></section>
 <Link cls="ruler" to="/app/renewals"><div><small><Clock3/> Notice due · Dec 31</small><h2>5 days left</h2></div><div className="line"><div className="between"><span>Today</span><span>Renewal · Mar 1</span></div></div><div><small>Annual exposure</small><h2>$240,000</h2></div><ArrowUpRight/></Link>
 <div className="between"><h2>Supplier ledger</h2><Link to="/app">View all suppliers →</Link></div><Ledger/></>}
-function Ledger(){const [term,set]=use('')
-const list=state.vs.filter(v=>(v.name+v.category+v.id).toLowerCase().includes(term.toLowerCase())).sort((a,b)=>notice(a).left-notice(b).left)
-return <><input placeholder="Search suppliers or categories" aria-label="Search" value={term} onChange={e=>set(e.target.value)}/>{!list.length&&<p>No matches</p>}{list.map(v=><Link cls="ledger" key={v.id} to={(role==='Reviewer'?'/admin/approval':'/app/questionnaire')+'?id='+v.id}><strong>{v.name}</strong><span>{v.category}</span><span>{money(v.fee)}</span><span>{v.status}</span><b className={score(v)>=60?'red':''}>{score(v)} · {band(score(v))}</b><ChevronRight/></Link>)}</>}
-function Features(){return <><small>Interactive field guide</small><h1>Eight ways to try Veyra</h1><p>Each opens a prepared example. Try them in any order. Return here via Features.</p>{claims.map(([title,w,d,s],i)=>{const Icon=icons[i];return <Link cls="feature" key={title} to={routes[i]}><Icon/><div><b>{title}</b> <code>{w}</code><p>{d} <br/>{s}</p></div><small>{evidence.find((r:any)=>r.id==='F'+(i+1))?.status||'Unverified'}</small><ArrowUpRight/></Link>})}</>}
+function Ledger(){const [term,set]=use(''),[owner,choose]=use('All')
+const list=state.vs.filter(v=>(owner==='All'||owner===v.owner)&&(v.name+v.category+v.id).toLowerCase().includes(term.toLowerCase())).sort((a,b)=>notice(a).left-notice(b).left)
+return <>{role==='Reviewer'&&<label>Filter owner<select value={owner} onChange={e=>choose(e.target.value)}>{Array.from(new Set(['All',...state.vs.map(x=>x.owner)])).map(x=><option key={x}>{x}</option>)}</select></label>}<input placeholder="Search suppliers or categories" aria-label="Search" value={term} onChange={e=>set(e.target.value)}/>{!list.length&&<p>No matches</p>}{list.map(v=><Link cls="ledger" key={v.id} to={(role==='Reviewer'?'/admin/approval':'/app/questionnaire')+'?id='+v.id}><strong>{v.name}</strong><span>{v.category}</span><span>{money(v.fee)}</span><span>{v.status}{v.tasks.length? " · "+v.tasks.length+" tasks":""}</span><b className={score(v)>=60?'red':''}>{score(v)} · {band(score(v))}</b><ChevronRight/></Link>)}</>}
+function Features(){return <><small>Interactive field guide</small><h1>Eight ways to try Veyra</h1><p>Each opens a prepared example. Try them in any order. Return here via Features.</p>{!replay&&<a className="outline" href={url("/features")+"?replay=1"}>Replay in a separate practice copy ↗</a>}{claims.map(([title,w,d,s],i)=>{const Icon=icons[i];return <Link cls="feature" key={title} to={routes[i]}><Icon/><div><b>{title}</b> <code>{w}</code><p>{d} <br/>{s}</p></div><small>{evidence.find((r:any)=>r.id==='F'+(i+1))?.status||'Unverified'}</small><ArrowUpRight/></Link>})}</>}
 let state=initial()
 function App(){
  const [,redraw]=use(0),[busy,wait]=use(false),[msg,say]=use(''),[menu,toggle]=use(false)
@@ -44,33 +45,35 @@ function App(){
  const id=query.get('id')||(n===8?'BS':'MV'),v=state.vs.find(v=>v.id===id)||state.vs[0],tail='?id='+v.id
  const [text,edit]=use(contract(v)),[rows,show]=use<any[]>([]),[preview,setPreview]=use([false,false]),[opened,open]=use(false),[filter,select]=use('All')
  const [note,write]=use(n===7?'Resolve notification mismatch and replace expired report.':reason)
+ const [values,answer]=use(v.answers||v.proof.map(x=>x?'Yes':'Unknown'))
  const [answers,fill]=use(v.proof),[hours,setH]=use(v.hours),[pending,attach]=use(v.pending)
  const [result,created]=use(''),[consent,agree]=use(false)
- const [owner,pick]=use('All')
+ const [owner,pick]=use('All'),[risk,chooseRisk]=use('All')
  const [custom,setCustom]=use(false)
  const editable=['Draft','Changes requested'].includes(v.status)
  async function act(type:string,data?:any,reason?:string,target=v.id){
  if(busy)return
+ if(reason&&note!==reasonDefault&&note!=='Resolve notification mismatch and replace expired report.'&&!consent)return say("Consent required for custom text")
  wait(true);say('')
  try{
- const a={id:target,op:crypto.randomUUID(),rev:state.rev,type,data,reason}
+ if(type==='Analyze clauses')data={text:data,hours}; const a={id:target,op:crypto.randomUUID(),rev:state.rev,type,data,reason}
  reduce(state,a,role)
  state=await session(a);redraw(x=>x+1);say(type+' · Saved to audit')
  if(n===1)created(target)
  if(n===2)open(true)
- if(n===3)show(analyze(data,hours,v.rev,id))
+ if(n===3)show(analyze(data.text,hours,v.rev,v.id))
  }catch(e){say((e as Error).message)}finally{wait(false)}
  }
  const reset=async()=>{if(confirm('Clear this browser workspace and restore synthetic examples?')){await session(undefined,true);location.reload()}}
  const bar=<div className="between"><small>{v.name} · {v.owner}</small><b>{v.status}</b></div>
  const feedback=msg&&<div role="status" className="alert">{msg} · <Link to={'/audit'+tail}>View audit →</Link></div>
  const approval=role==='Reviewer'
- const list=state.vs.filter(x=>x.status!=='Draft'&&(filter==='All'||x.category===filter))
+ const list=state.vs.filter(x=>x.active&&(owner==='All'||x.owner===owner)&&(risk==='All'||risk===band(score(x)))&&(filter==='All'||x.category===filter))
  const total=list.reduce((a,x)=>a+x.fee,0)
  const p={...v,contract:preview[0]?24:v.contract,expires:preview[1]?'2027-12-31':v.expires}
  const timing=notice(v)
  const flag=gaps(v)
- const snapshot=<div className="summary"><small>VP-1 · {v.id} / REV {v.rev}</small><h2>{score(v)} <em>{band(score(v))}</em></h2><p>{v.owner} · {money(v.fee)} annual</p><p>{flag.filter(Boolean).length} control gaps · {timing.label}</p><Link to={'/audit'+tail}>Decision history ↗</Link></div>
+ const snapshot=<div className="summary"><small>VP-1 · {v.id} / REV {v.rev}</small><h2>{score(v)} <em>{band(score(v))}</em></h2><p>{v.owner} · {money(v.fee)} annual</p><p>{sla(v).owner} · {date(sla(v).due)}</p><p>{flag.filter(Boolean).length} control gaps · {timing.label}</p><Link to={'/audit'+tail}>Decision history ↗</Link></div>
  const permission=<label><input type="checkbox" checked={consent} onChange={e=>agree(e.target.checked)}/> I consent to save synthetic text only</label>
  const views=[null,
  <form onChange={()=>setCustom(true)} onSubmit={e=>{
@@ -84,16 +87,17 @@ function App(){
  <label><input type="checkbox" name="critical" defaultChecked/>Critical supplier</label><label><input type="checkbox" name="access" defaultChecked/>Customer information access</label>
  {custom&&permission}<div className="row"><button>Create vendor</button><button type="button" className="outline" onClick={e=>{e.currentTarget.form.querySelectorAll('input').forEach(x=>{x.value='';x.checked=false});setCustom(true);agree(false)}}>Blank form</button></div>
  {result&&<div className="alert"><Link to={'/app/questionnaire?id='+result}>{state.vs.find(x=>x.id===result)?.name} · 5 assigned checks · Owner {state.vs.find(x=>x.id===result)?.owner} →</Link></div>}</form>,
- <>{bar}<h2>Control questionnaire</h2><button onClick={()=>act('Check evidence')}>Check evidence</button>
- {checks.map((c,i)=><section className="check" key={c}><b>Q{i+1} · {c}</b><p>{i===0?'We notify within '+hours+' hours of discovery.':i===1?'E2 · Service assurance through '+v.expires:['','','Access register · MFA enabled','Recovery test · passed','M9 · Review rights granted'][i]}</p>
- {editable&&<label><input type="checkbox" checked={answers[i]} onChange={()=>fill(answers.map((x,j)=>i===j?!x:x))}/>Attach synthetic proof</label>}
+ <>{bar}<h2>Control questionnaire</h2>{!v.active&&<details><summary>Draft agreement · synthetic template</summary><p>{contract(v)}</p></details>}<button onClick={()=>act('Check evidence')}>Check evidence</button>
+ {checks.map((c,i)=><section className="check" key={c}><b>Q{i+1} · {c}</b><small>{owners[i]} · {values[i]} · {v.id}-E{i+1}</small><p>{i===0?'We notify within '+hours+' hours of discovery.':i===1?'E2 · Service assurance through '+v.expires:['','','Access register · MFA enabled','Recovery test · passed','M9 · Review rights granted'][i]}</p>
+ {editable&&<><select aria-label={'Q'+(i+1)+' answer'} value={values[i]} onChange={e=>answer(values.map((x,j)=>j===i?e.target.value:x))}><option>Yes</option><option>No</option><option>Unknown</option></select><label><input type="checkbox" checked={answers[i]} onChange={()=>{fill(answers.map((x,j)=>i===j?!x:x));if(!answers[i])answer(values.map((x,j)=>i===j?'Yes':x))}}/>Attach synthetic proof</label></>}
  {!i&&editable&&<input type="number" value={hours} onChange={e=>setH(+e.target.value)}/>}
  {opened&&<strong className={flag[i]?'red':''}>{flag[i]?(i===1&&v.expires<'2026-12-26'?'Expired · '+date(v.expires)+' · ':'Gap · ')+fix[i]:'Verified'}</strong>}</section>)}
- {editable&&<><label><input type="checkbox" checked={pending} onChange={()=>attach(!pending)}/>Attach M4b signed 24h amendment and E2b valid to Dec 31, 2027</label><div className="row">{['Save draft','Submit packet'].map(t=><button key={t} onClick={()=>act(t,{proof:answers,hours,pending})}>{t}</button>)}</div></>}
- <Link cls="next" to={'/app/contract'+tail}>Review contract →</Link></>,
+ {editable&&<><label><input type="checkbox" checked={pending} onChange={()=>attach(!pending)}/>Attach M4b signed 24h amendment and E2b valid to Dec 31, 2027</label><div className="row">{['Save draft','Submit packet'].map(t=><button key={t} onClick={()=>act(t,{proof:answers,hours,pending,answers:values})}>{t}</button>)}</div></>}
+ {!editable&&<Link cls="next" to={'/admin/approval'+tail}>Review as admin →</Link>}<Link cls="next" to={'/app/contract'+tail}>Review contract →</Link></>,
  <>{bar}<h2>Contract intelligence</h2><p>MSA · Synthetic text only. Edit a clause to test the local reader.</p><textarea aria-label="Agreement" rows={7} value={text} maxLength={6000} onChange={e=>{edit(e.target.value);show([])}}/>
  <label>Q1 · Promised hours<input type="number" min="1" value={hours} onChange={e=>{setH(+e.target.value);show([])}}/></label>
  <button onClick={()=>act('Analyze clauses',text)}>Analyze clauses</button>
+ {rows.length>0&&<div className="alert"><small>Proposed VP-1 · read only</small><h2>{score({...v,hours,contract:rows.find(r=>r.kind==='incident')?.value||0})} / 100</h2><p>{rows.some(r=>r.kind==='review')||!rows.some(r=>r.kind==='incident')?'Human review required. Verify source and trigger.':'Check the highlighted evidence before accepting a correction.'}</p></div>}
  {rows.map((r,i)=><section key={i} className="check"><small>{r.clauseId} · {r.kind} · {r.disposition} · similarity {r.similarity.toFixed(2)}</small><p><mark>{r.quote}</mark></p>
  {r.kind==='incident'&&<h3>{r.value} hours vs {hours} hours · {Math.abs(r.value-hours)}-hour gap · {r.disposition==='Gap'?'+25':'0'} points</h3>}
  <textarea aria-label="Draft next step" defaultValue={r.nextStep}/></section>)}
@@ -106,38 +110,45 @@ function App(){
  <>{bar}<h2>Automatic renewal</h2><p>M7 · {date(v.renew)} less {v.days} calendar days</p><button onClick={()=>open(true)}>Show notice window</button>
  {opened&&<div className="alert"><small>{timing.label} · {v.owner}</small><h2>{date(timing.due)}</h2><strong>{timing.left} days left · {money(v.fee)} annual fees</strong><p>Escalate urgent windows to Legal. No notice is sent.</p></div>}
  <h3>Internal decision · {v.decision||'Pending'}</h3><div className="row">{['Renegotiate','Seek alternatives','Retain'].map(x=><button className="outline" key={x} onClick={()=>act('Record decision',x)}>{x}</button>)}</div></>,
- <><h2>Spend by supplier</h2><div className="row">{Array.from(new Set(['All',...state.vs.map(x=>x.category)])).map(c=><button key={c} className={filter===c?'':'outline'} onClick={()=>select(c)}>{c}</button>)}</div><h2>{money(total)} · {list.length} suppliers</h2>{list.sort((a,b)=>b.fee-a.fee).map(x=><section className="check" key={x.id}><div className="between">{x.name} · {money(x.fee)} <b>{+(100*x.fee/total).toFixed(1)}%</b></div><div className="meter" style={{width:100*x.fee/total+'%'}}/></section>)}<p>Share of contracted annual spend · {total?'Exposure is not savings':'N/A'}</p></>]
-const review=<>{bar}<h2>Review packet</h2>{checks.map((x,i)=><div className="check" key={i}><small>Q{i+1} · {owners[i]}</small><p>{x} · {flag[i]?fix[i]:'Verified'}</p>{v.tasks.includes(i)&&<b className="red">Assigned to {owners[i]} · due Dec 29, 2026</b>}</div>)}
- {v.status==='In review'?<>{v.pending&&<button onClick={()=>act('Verify replacements')}>Verify replacements · M4b 24h + E2b 2027</button>}
+ <><h2>Spend by supplier</h2><div className="grid"><label>Owner<select value={owner} onChange={e=>pick(e.target.value)}>{Array.from(new Set(['All',...state.vs.map(x=>x.owner)])).map(x=><option key={x}>{x}</option>)}</select></label><label>Band<select value={risk} onChange={e=>chooseRisk(e.target.value)}>{['All','Low','Guarded','High','Critical'].map(x=><option key={x}>{x}</option>)}</select></label></div><div className="row">{Array.from(new Set(['All',...state.vs.map(x=>x.category)])).map(c=><button key={c} className={filter===c?'':'outline'} onClick={()=>select(c)}>{c}</button>)}</div><h2>{money(total)} · {list.length} suppliers</h2>{list.sort((a,b)=>b.fee-a.fee).map(x=><section className="check" key={x.id}><div className="between">{x.name} · {money(x.fee)} <b>{+(100*x.fee/total).toFixed(1)}%</b></div><div className="meter" style={{width:100*x.fee/total+'%'}}/></section>)}<p>Share of contracted annual spend · {total?'Exposure is not savings':'N/A'}</p></>]
+const review=<>{bar}<h2>Review packet</h2><div className="stats"><div className="stat"><small>Exposure</small><b>{money(v.fee)}</b></div><div className="stat"><small>{band(score(v))}</small><b>{score(v)} / 100</b></div><div className="stat"><small>{sla(v).owner} by</small><b>{sla(v).due}</b></div></div><details><summary>Inspect source agreement &amp; verification</summary><p>{contract(v)}</p><p>E2 · {v.category} · independent report · {v.issued} to {v.expires}</p></details>{checks.map((x,i)=><div className="check" key={i}><small>Q{i+1} · {owners[i]}</small><p>{x} · {flag[i]?fix[i]:'Verified'}</p>{v.tasks.includes(i)&&<b className="red">Assigned to {owners[i]} · due Dec 29, 2026</b>}</div>)}
+ {v.status==='In review'?<>{v.tasks.length>0&&!v.pending&&<button onClick={()=>act('Verify controls')}>Verify controls</button>}
+ {v.pending&&<p>Replacement packet · signed M4b, discovery +24h. E2b covers {v.category}, 2026-12-20 through 2027-12-31. Verify signature, dates and scope.</p>}{v.pending&&<button onClick={()=>act('Verify replacements')}>Verify replacements · M4b 24h + E2b 2027</button>}
  <label>Decision reason · synthetic only<textarea value={note} onChange={e=>write(e.target.value)}/></label>
  {note!==reason&&note!=='Resolve notification mismatch and replace expired report.'&&permission}
+ {!v.critical&&!v.access&&flag[3]&&note!==reason&&<button onClick={()=>act('Waive recovery',null,note)}>Waive recovery with reason</button>}
  <div className="row"><button onClick={()=>act('Changes requested',null,note)}>Request changes</button><button className="outline" onClick={()=>act('Approved',null,note)}>{v.id==='BS'?'Approve Beacon':'Approve'}</button></div></>:<div className="alert"><b>{v.status}</b><p>{v.note}</p>{v.next?'Review again '+date(v.next):v.tasks.length+' assigned corrective actions'}</div>}
+ {v.status==='Approved'&&<button className="outline" onClick={()=>act('Reopen',null,reason)}>Reopen for changed evidence</button>}
  <Link cls="next" to={'/audit'+tail}>View audit event →</Link><Link cls="next" to={'/app/questionnaire'+tail}>Return to analyst →</Link></>
  return <><header><Link to="/" cls="brand"><svg width="33" height="31" viewBox="0 0 34 30"><path fill="#075849" d="M0 1h11l7 16L25 1h9L21 29h-8z"/><path fill="#a3be88" d="M18 17l7-16h9L21 29z"/></svg>Veyra</Link>
  <nav><Link to="/features">Features</Link><Link to="/demo-user">User demo</Link><Link to="/demo-admin">Admin demo</Link></nav>
  <button className="outline" aria-expanded={menu} onClick={()=>toggle(!menu)}><Menu/> Menu</button></header>
  {menu&&<div className="menu">{pages.map(x=><Link key={x} to={'/'+x}>{x}</Link>)}<button onClick={reset}>Reset workspace</button></div>}
+ {replay&&<div className="menu"><b>Practice copy</b><a href={import.meta.env.BASE_URL+'features'}>Return to workspace</a><button onClick={reset}>Fresh copy</button></div>}
  <main>{path==='/'?<Home/>:path==='/features'?<Features/>:
- n||['/app','/admin','/demo-user','/demo-admin'].includes(path)?<div className="workspace"><aside><small>{role} · Demo</small><Link to="/app">Supplier ledger</Link>{routes.map((r,i)=><Link cls={path===r?'active':''} key={r} to={r+(i&&i!==5&&query.has('id')?tail:'')}>{claims[i][0].slice(4)}</Link>)}<Link to="/audit">Audit trail</Link>{n>1&&n!==6?snapshot:null}</aside><article className="panel"><small>{mode()} · 26 Dec 2026</small>{feedback}<fieldset disabled={busy}>{n?(n>=7?review:views[n]):<><h2>{approval?'Reviewer queue':'Supplier ledger'}</h2><div className="row"><Link cls="btn" to={approval?'/admin/remediation':'/app/intake'}>{approval?'Review exceptions':'Add supplier'}</Link><Link to="/presentation">Guided tour →</Link></div><Ledger/></>}</fieldset>{feedback&&<div>{msg}</div>}</article></div>:<Docs/>}</main>
- <footer><small>{mode()} · Synthetic · Dec 26, 2026</small><div className="row"><Link to="/features">Features</Link><Link to="/project">Project</Link><Link to="/documentation">Documentation</Link><button className="outline" onClick={reset}>Reset workspace</button></div></footer></>
+ n||['/app','/admin','/demo-user','/demo-admin'].includes(path)?<div className="workspace"><aside><small>{role} · Demo</small><Link to="/app">Supplier ledger</Link>{routes.map((r,i)=><Link cls={path===r?'active':''} key={r} to={r+(i&&i!==5&&query.has('id')?tail:'')}>{claims[i][0].slice(4)}</Link>)}<Link to="/audit">Audit trail</Link><Link to="/project">Project guide</Link>{n>1&&n!==6?snapshot:null}</aside><article className="panel"><small>{mode()} · 26 Dec 2026</small>{feedback}<fieldset disabled={busy}>{n?(n>=7?review:views[n]):<><h2>{approval?'Reviewer queue':'Supplier ledger'}</h2><div className="row"><Link cls="btn" to={approval?'/admin/remediation':'/app/intake'}>{approval?'Review exceptions':'Add supplier'}</Link><Link to="/presentation">Guided tour →</Link></div><Ledger/></>}</fieldset>{feedback&&<div>{msg}</div>}</article></div>:<Docs/>}</main>
+ <footer><small>{mode()} · Synthetic · Dec 26, 2026</small><div className="row"><Link to="/features">Features</Link><Link to="/project">Project</Link><Link to="/documentation">Documentation</Link><Link to="/audit">Audit</Link><button className="outline" onClick={reset}>Reset workspace</button></div></footer></>
 }
 function Docs(){
- const [runs,run]=use(evaluate()),[slide,go]=use(0)
+ const [search,filter]=use(query.get('id')||'');const [runs,run]=use(evaluate()),[slide,go]=use(0)
  const lines=prompt.split(/\r?\n/)
  const content=(...nums:number[])=>nums.map(i=><p key={i}>{lines[i-1]}</p>)
  const slides=[['The renewal trap',9],['Pilot metrics',11],['Contract evidence',50],['Risk engine',54],['Model',66],['Economics',90],['Revenue path',92],['Distribution',99],['Expansion',101],['Launch',103]]
  const docs:any={
- audit:<><h2>Decision history</h2>{state.events.length===0&&<p>No events yet. Try a feature to record one.</p>}{state.events.map(e=><section className="check" key={e.op}><b>{e.id} · {e.type} · VP-1 score {e.score}</b><p>{e.before} → {e.after} · {e.role} · {e.detail}</p><Link to={'/app/contract?id='+e.id}>Rev {e.version} · M4 {e.source[0]}h · E2 {e.source[1]} ↗</Link><small>{e.time} · {e.op}</small></section>)}
- <h2>Release checks</h2>{!evidence.length?'Live tests pending':evidence.map((e:any)=><p key={e.id}>{Object.values(e).join(' · ')}</p>)}
+ audit:<><h2>Decision history</h2><input aria-label="Filter audit" placeholder="Filter by supplier ID, role or action" value={search} onChange={e=>filter(e.target.value)}/>{state.events.length===0&&<p>No events yet. Try a feature to record one.</p>}{state.events.filter(e=>(e.id+' '+e.type+' '+e.role).toLowerCase().includes(search.toLowerCase())).map(e=><section className="check" key={e.op}><b>{e.id} · {e.type} · VP-1 score {e.score}</b><p>{e.before} → {e.after} · {e.role} · {e.detail}</p><Link to={'/app/contract?id='+e.id}>Rev {e.version} · M4 {e.source[0]}h · E2 {e.source[1]} ↗</Link><p>Factors · {e.factors?.join(' + ')} · {e.tasks?.length||0} open tasks</p><small>{e.time} · {e.op}</small></section>)}
+ <h2>Release checks</h2>{!evidence.length?'Live tests pending':evidence.map((e:any)=><div className="check" key={e.id}><b>{e.id} · {e.status}</b><p>Expected {e.expected} · {e.observed}</p><small>Production · {e.version} · {e.at}</small></div>)}
  <h2>Clause reader · {runs.filter(r=>r.pass).length}/12</h2><button onClick={()=>run(evaluate())}>Run checks</button>
+ <p>TF-IDF v1 · 48 training examples. English only. Compare keyword baseline {runs.filter(r=>r.label===r.base).length}/12 for class alone. Critical missed incident durations: {runs.filter(r=>r.label==='incident'&&!r.pass).length}. Manual review required for unsupported language. Small synthetic sample, no production accuracy claim.</p>
+ {['incident','renewal','safeguards','review','other'].map(k=>{const tp=runs.filter(r=>r.label===k&&r.actual===k).length;const rate=(n:number)=>n?Math.round(tp/n*100)+'%':'N/A';return <div className="between" key={k}>{k}<b>Precision {rate(runs.filter(r=>r.actual===k).length)} · Recall {rate(runs.filter(r=>r.label===k).length)}</b></div>})}
+ <p>Paired checks · {['name','country'].map(k=>{let v=seed()[0],other={...v,[k]:'Alternative'};return k+': '+(score(v)===score(other)&&JSON.stringify(gaps(v))===JSON.stringify(gaps(other))?'unchanged':'review')}).join(' / ')}</p>
  {runs.map(r=><p key={r.i}>{r.i>7?'Blind':'Fixed'} · {r.s||'Empty'}<br/>{r.label} {r.value} → {r.actual} {r.v} · {r.pass?'Pass':'Review'} · keyword baseline {r.base}</p>)}</>,
  prompt:<pre>{prompt}</pre>,
- project:<><h2>Veyra · Chicago pilot</h2><a href={repo}>GitHub source ↗</a>{['features','prompt','audit','architecture','security','data','launch','pitchdeck','presentation'].map(x=><Link cls="next" key={x} to={'/'+x}>{x} →</Link>)}</>,
+ project:<><h2>Veyra · Chicago pilot</h2><p>Procurement intelligence · <Link to="/">Live app ↗</Link></p><a href={repo}>GitHub source ↗</a>{['features','prompt','audit','architecture','security','data','launch','pitchdeck','presentation'].map(x=><Link cls="next" key={x} to={'/'+x}>{x} →</Link>)}</>,
  presentation:<><h2>Five days to act</h2><p>Meridian’s signed terms leave two extra days before notification. Resolve the discrepancy before committing $240,000.</p>{[2,3,6,1,7].map((i,j)=><Link key={i} cls="next" to={routes[i]}>{j+1}. {claims[i][0].slice(4)} · {claims[i][2]} →</Link>)}<p>The original packet scores 80. Both fixes would yield 30. Only verified changes affect decisions.</p></>,
- pitchdeck:<><small>Projection · {slide+1} / 10</small><h2>{slides[slide][0]}</h2>{content(Number(slides[slide][1]))}{slide===6&&<pre>{lines.slice(92,98).join('\n')}</pre>}<div className="row"><button onClick={()=>go((slide+9)%10)}>Previous</button><button onClick={()=>go((slide+1)%10)}>Next slide</button></div></>,
- launch:<><h2>Catch the gap between what suppliers promise and what they sign.</h2><p>Launch post · Chicago procurement teams, your vendor said 24 hours. What did they sign? Bring the evidence into one decision with Veyra. Explore a synthetic renewal in minutes.</p><Link cls="btn" to="/app/contract">Try a renewal</Link><h3>Projection · First 100</h3>{content(103)}</>,
- security:<><h2>{mode()}</h2><p>Everyone can try both roles in their own browser. Analysts submit and reviewers decide. No access to real systems. No independent identity assurance or centralized replay protection.</p>{content(82,84)}</>,
- data:<><h2>From evidence to decision</h2><p>Fictional Chicago lenders · MSA M4 → Q1 → VP-1 → reviewer → audit. Data lives on your device. Hosted packet validation processes synthetic records via Vercel. Processing region and infrastructure log retention unknown. Reset deletes browser records. No external model provider.</p>{content(42,46,84)}</>,
+ pitchdeck:<><small>Projection · {slide+1} / 10</small><h2>{slides[slide][0]}</h2><p>{lines[Number(slides[slide][1])-1].replace('Publish at /pitchdeck. Label every business figure "Projection". ','').replace(/^Publish .*renewal\. /,'')}</p>{slide===6&&<pre>{lines.slice(92,98).join('\n')}</pre>}<div className="row"><button onClick={()=>go((slide+9)%10)}>Previous</button><button onClick={()=>go((slide+1)%10)}>Next slide</button></div></>,
+ launch:<><h2>Catch the gap between what suppliers promise and what they sign.</h2><p>Launch post · Chicago procurement teams, your vendor said 24 hours. What did they sign? Bring the evidence into one decision with Veyra. Explore a synthetic renewal in minutes.</p><Link cls="btn" to="/app/contract">Try a renewal</Link><h3>Projection · First 100</h3><p>{lines[102].split('renewal. ')[1]}</p></>,
+ security:<><h2>{mode()}</h2><p>Everyone can try both roles in their own browser. Analysts submit and reviewers decide. No access to real systems. No independent identity assurance or centralized replay protection.</p><h3>Signed decisions</h3><p>A server-only secret signs packets bound to the visitor’s session. The API checks the request origin, action, role, signature and fields. The browser checks the revision before commit. Role switches share the cookie across tabs. Reload before acting in an older tab.</p><h3>Limits</h3><p>Resettable demo roles do not establish identity. Signed packets can be replayed without a central ledger. Never enter real supplier data.</p></>,
+ data:<><h2>From evidence to decision</h2><p>Fictional Chicago lenders · MSA M4 → Q1 → VP-1 → reviewer → audit. Data lives on your device. Hosted packet validation processes synthetic records via Vercel. Function region iad1 (US) at first deployment. Infrastructure log retention unknown. Reset deletes browser records. No external model provider.</p><h3>Record scope</h3>{content(46)}<p>Custom text is for synthetic use only. Keep edits in memory until you save. Classification runs locally and the server reruns analysis for the event. Saved input requires consent. This workspace expires on access after 24 hours. Reset clears this copy. Practice records use a separate partition.</p></>,
  architecture:<><h2>Browser → bounded inference → review</h2><p>React → local text model → VP-1 → signed Vercel review → IndexedDB. A private sandbox with resettable history. Production requires centralized immutable audit, identity and revision enforcement.</p>{content(66,68,72)}</>,
  documentation:<><h2>Field manual</h2><p>Use Features for individual examples or start in User demo. Switch roles via Admin demo. Use synthetic inputs only. Reset restores all six suppliers. Local setup: Node 24, npm ci, npm run dev. Hosted signing needs SESSION_SECRET.</p>{content(48,54,58,60,74)}<a href="https://www.law.cornell.edu/cfr/text/16/314.4">16 CFR 314.4(f) ↗</a><details><summary>Training corpus</summary><pre>{JSON.stringify(corpus,null,2)}</pre></details></>}
  return <article className="panel docs"><small>Veyra / {path.slice(1)}</small>{docs[path.slice(1)]||<Link to="/">Home</Link>}</article>
